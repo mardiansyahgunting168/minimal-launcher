@@ -19,5 +19,6 @@ fi
 
 "${ADB[@]}" install -r "$APK"
 "${ADB[@]}" shell cmd role add-role-holder android.app.role.HOME "$PKG" 0
+"${ADB[@]}" shell appops set "$PKG" GET_USAGE_STATS allow
 "${ADB[@]}" shell input keyevent KEYCODE_HOME
 echo "Installed and set as Home: $PKG"

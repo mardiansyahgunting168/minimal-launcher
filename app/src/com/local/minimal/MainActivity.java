@@ -8,17 +8,21 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
-import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.GestureDetector;
@@ -31,11 +35,13 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextClock;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -46,21 +52,35 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * Minimal text launcher: clock, date and a short list of pinned apps on the home
- * screen; swipe up for a searchable list of every app; swipe down for notifications.
+ * Minimal launcher: date, clock, today's screen time and a few pinned apps on black.
+ * Swipe up for a searchable list of every app with the keyboard open; swipe down for
+ * notifications. Phones stay in portrait; tablets rotate and use two columns in landscape.
  */
 public class MainActivity extends Activity {
 
-    /** Apps pinned on first start, in order, when they are installed. */
-    private static final String[] DEFAULT_PINS = {
-        "com.android.contacts", "com.android.mms", "com.whatsapp", "com.miui.calculator",
+    /**
+     * Apps pinned on first start: Phone, Messages, WhatsApp, Calculator. Each row lists
+     * the packages that provide that app on different brands; the first installed wins.
+     */
+    private static final String[][] DEFAULT_PINS = {
+        {"com.android.contacts", "com.google.android.dialer", "com.android.dialer"},
+        {"com.android.mms", "com.google.android.apps.messaging", "com.android.messaging"},
+        {"com.whatsapp"},
+        {"com.miui.calculator", "com.google.android.calculator", "com.android.calculator2"},
     };
     private static final int MAX_PINS = 8;
     private static final String PREFS = "launcher";
     private static final String KEY_PINS = "pins_v2";
     private static final String KEY_COLOR_ICONS = "color_icons";
+
+    private static final int WHITE = Color.WHITE;
+    private static final int MUTED = 0xFF8E8E8E;
+    private static final int FAINT = 0xFF555555;
+    private static final int LINE = 0xFF1C1C1C;
 
     static final class App {
         final String label;
@@ -74,10 +94,17 @@ public class MainActivity extends Activity {
     private final List<App> allApps = new ArrayList<>();
     private final List<App> shownApps = new ArrayList<>();
     private final Map<String, Bitmap> iconCache = new HashMap<>();
+    private final ExecutorService background = Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
+
+    /** Smallest width of 600dp or more. */
+    private boolean tablet;
+    /** Tablet in landscape: clock and screen time on the left, apps on the right. */
+    private boolean wide;
 
     private LinearLayout home;
     private LinearLayout pinsView;
+    private LinearLayout screenTimeView;
     private LinearLayout drawer;
     private EditText search;
     private ListView list;
@@ -94,6 +121,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Configuration cfg = getResources().getConfiguration();
+        tablet = cfg.smallestScreenWidthDp >= 600;
+        wide = tablet && cfg.screenWidthDp > cfg.screenHeightDp;
+        if (!tablet) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         setupWindow();
         setContentView(buildUi());
@@ -109,8 +141,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        refreshScreenTime();
+    }
+
+    @Override
     protected void onDestroy() {
         unregisterReceiver(packageReceiver);
+        background.shutdownNow();
         super.onDestroy();
     }
 
@@ -142,64 +181,114 @@ public class MainActivity extends Activity {
     private View buildUi() {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
+        root.addView(buildHome());
+        root.addView(buildDrawer());
 
-        // Home: clock, date, pinned apps, hint.
+        // Draw behind the status and navigation bars, but keep content clear of them.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top = insets.getSystemWindowInsetTop();
+            int bottom = insets.getSystemWindowInsetBottom();
+            int side = sidePadding(wide ? 1200 : 640);
+            home.setPadding(side, top + dp(tablet ? 64 : 40), side, bottom + dp(20));
+            int listSide = sidePadding(640);
+            drawer.setPadding(listSide, top + dp(20), listSide, bottom);
+            return insets.consumeSystemWindowInsets();
+        });
+        return root;
+    }
+
+    /** Horizontal padding that keeps content at most maxDp wide, and never under 28dp. */
+    private int sidePadding(int maxDp) {
+        int width = getResources().getDisplayMetrics().widthPixels;
+        return Math.max(dp(tablet ? 56 : 28), (width - dp(maxDp)) / 2);
+    }
+
+    private View buildHome() {
         home = new LinearLayout(this);
-        home.setOrientation(LinearLayout.VERTICAL);
-        home.setPadding(dp(32), dp(48), dp(32), dp(24));
+        home.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
 
-        TextClock clock = new TextClock(this);
-        clock.setFormat24Hour("HH:mm");
-        clock.setFormat12Hour("HH:mm");
-        style(clock, 64, "sans-serif-thin");
-        clock.setOnClickListener(v -> launchPackage("com.android.deskclock"));
-        clock.setOnLongClickListener(v -> { showIconStyleMenu(); return true; });
-        home.addView(clock);
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.addView(buildClock());
+        screenTimeView = new LinearLayout(this);
+        screenTimeView.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams stp = matchWidth();
+        stp.topMargin = dp(tablet ? 48 : 36);
+        info.addView(screenTimeView, stp);
+
+        pinsView = new LinearLayout(this);
+        pinsView.setOrientation(LinearLayout.VERTICAL);
+
+        TextView hint = text("Swipe up for apps", 11, 500, FAINT);
+        hint.setAllCaps(true);
+        hint.setLetterSpacing(0.18f);
+        hint.setGravity(Gravity.CENTER_HORIZONTAL);
+        hint.setOnClickListener(v -> openDrawer());
+
+        if (wide) {
+            info.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
+            hint.setGravity(Gravity.START);
+            info.addView(hint, matchWidth());
+            home.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+            LinearLayout right = new LinearLayout(this);
+            right.setOrientation(LinearLayout.VERTICAL);
+            right.setGravity(Gravity.CENTER_VERTICAL);
+            right.setPadding(dp(48), 0, 0, 0);
+            right.addView(pinsView, matchWidth());
+            home.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        } else {
+            home.addView(info, matchWidth());
+            home.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
+            home.addView(pinsView, matchWidth());
+            home.addView(new View(this), new LinearLayout.LayoutParams(1, dp(tablet ? 64 : 40)));
+            home.addView(hint, matchWidth());
+        }
+        return home;
+    }
+
+    /** Date above a large, light clock. */
+    private View buildClock() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
 
         TextClock date = new TextClock(this);
         date.setFormat24Hour("EEEE, d MMMM");
         date.setFormat12Hour("EEEE, d MMMM");
-        style(date, 16, "sans-serif-light");
-        date.setAlpha(0.85f);
-        home.addView(date);
+        styleText(date, tablet ? 15 : 13, 500, MUTED);
+        date.setAllCaps(true);
+        date.setLetterSpacing(0.14f);
+        box.addView(date);
 
-        View spacer = new View(this);
-        home.addView(spacer, new LinearLayout.LayoutParams(1, 0, 1f));
+        TextClock clock = new TextClock(this);
+        clock.setFormat24Hour("HH:mm");
+        clock.setFormat12Hour("h:mm");
+        styleText(clock, tablet ? 120 : 88, 200, WHITE);
+        clock.setLetterSpacing(-0.03f);
+        clock.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams cp = matchWidth();
+        cp.topMargin = dp(6);
+        box.addView(clock, cp);
 
-        pinsView = new LinearLayout(this);
-        pinsView.setOrientation(LinearLayout.VERTICAL);
-        home.addView(pinsView);
+        box.setOnClickListener(v -> launchPackage("com.android.deskclock"));
+        box.setOnLongClickListener(v -> { showSettings(); return true; });
+        return box;
+    }
 
-        View spacer2 = new View(this);
-        home.addView(spacer2, new LinearLayout.LayoutParams(1, 0, 1f));
-
-        TextView hint = new TextView(this);
-        hint.setText("geser ke atas untuk semua aplikasi");
-        style(hint, 12, "sans-serif-light");
-        hint.setAlpha(0.55f);
-        hint.setGravity(Gravity.CENTER_HORIZONTAL);
-        hint.setOnClickListener(v -> openDrawer());
-        home.addView(hint, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        root.addView(home);
-
-        // Drawer: search field and the full app list over a dark scrim.
+    private View buildDrawer() {
         drawer = new LinearLayout(this);
         drawer.setOrientation(LinearLayout.VERTICAL);
         drawer.setBackgroundColor(Color.BLACK);
-        drawer.setPadding(dp(32), dp(24), dp(32), 0);
         drawer.setVisibility(View.GONE);
 
         search = new EditText(this);
-        search.setHint("Cari aplikasi");
-        search.setHintTextColor(0x88FFFFFF);
-        search.setTextColor(Color.WHITE);
-        search.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        search.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        search.setHint("Search apps");
+        search.setHintTextColor(FAINT);
+        styleText(search, tablet ? 26 : 22, 300, WHITE);
         search.setBackground(null);
+        search.setPadding(0, dp(12), 0, dp(12));
         search.setSingleLine(true);
-        search.setImeOptions(EditorInfo.IME_ACTION_GO);
+        search.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
@@ -211,64 +300,211 @@ public class MainActivity extends Activity {
             if (go && !shownApps.isEmpty()) launch(shownApps.get(0));
             return go;
         });
-        drawer.addView(search);
+        drawer.addView(search, matchWidth());
+        drawer.addView(line(), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
 
         list = new ListView(this);
         list.setDivider(null);
         list.setVerticalScrollBarEnabled(false);
         list.setSelector(android.R.color.transparent);
+        list.setPadding(0, dp(8), 0, dp(8));
+        list.setClipToPadding(false);
         adapter = new AppAdapter();
         list.setAdapter(adapter);
         list.setOnItemClickListener((p, v, pos, id) -> launch(shownApps.get(pos)));
-        // Scrolling means browsing, not typing: give the list the full screen.
-        list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
-            @Override public void onScrollStateChanged(android.widget.AbsListView v, int state) {
-                if (state == SCROLL_STATE_TOUCH_SCROLL) hideKeyboard();
-            }
-            @Override public void onScroll(android.widget.AbsListView v, int a, int b, int c) {}
-        });
         list.setOnItemLongClickListener((p, v, pos, id) -> {
             showAppMenu(shownApps.get(pos));
             return true;
         });
-        drawer.addView(list, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        root.addView(drawer);
-
-        // Draw behind the status and navigation bars, but keep content clear of them.
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            int top = insets.getSystemWindowInsetTop();
-            int bottom = insets.getSystemWindowInsetBottom();
-            home.setPadding(dp(32), top + dp(48), dp(32), bottom + dp(24));
-            drawer.setPadding(dp(32), top + dp(24), dp(32), bottom);
-            return insets.consumeSystemWindowInsets();
+        // Scrolling means browsing, not typing: give the list the full screen.
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(AbsListView v, int state) {
+                if (state == SCROLL_STATE_TOUCH_SCROLL) hideKeyboard();
+            }
+            @Override public void onScroll(AbsListView v, int a, int b, int c) {}
         });
-        return root;
-    }
-
-    private void style(TextView t, int sp, String font) {
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTypeface(Typeface.create(font, Typeface.NORMAL));
-    }
-
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+        drawer.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return drawer;
     }
 
     private void renderPins() {
         pinsView.removeAllViews();
         for (App app : pinnedApps()) {
-            TextView t = new TextView(this);
-            t.setText(app.label);
-            style(t, 24, "sans-serif-light");
-            t.setPadding(0, dp(12), 0, dp(12));
-            setIcon(t, app, 40);
+            TextView t = text(app.label, tablet ? 26 : 22, 300, WHITE);
+            t.setPadding(0, dp(11), 0, dp(11));
+            setIcon(t, app, tablet ? 46 : 40);
             t.setOnClickListener(v -> launch(app));
             t.setOnLongClickListener(v -> { showAppMenu(app); return true; });
-            pinsView.addView(t);
+            pinsView.addView(t, matchWidth());
         }
+    }
+
+    // ---------------------------------------------------------------- Screen time
+
+    private void refreshScreenTime() {
+        if (!ScreenTime.hasAccess(this)) {
+            renderScreenTime(null);
+            return;
+        }
+        background.execute(() -> {
+            ScreenTime.Report r;
+            try {
+                r = ScreenTime.load(getApplicationContext());
+            } catch (RuntimeException e) {
+                r = null;
+            }
+            ScreenTime.Report report = r;
+            runOnUiThread(() -> renderScreenTime(report));
+        });
+    }
+
+    /** Today's total with its level, then the three most used apps. Null: no access yet. */
+    private void renderScreenTime(ScreenTime.Report r) {
+        screenTimeView.removeAllViews();
+        TextView label = text("Screen time", 11, 500, FAINT);
+        label.setAllCaps(true);
+        label.setLetterSpacing(0.18f);
+        screenTimeView.addView(label);
+
+        if (r == null) {
+            TextView ask = text("Tap to turn on usage access", 15, 400, MUTED);
+            ask.setPadding(0, dp(8), 0, 0);
+            screenTimeView.addView(ask);
+            screenTimeView.setOnClickListener(v -> startActivity(ScreenTime.accessSettings()));
+            return;
+        }
+
+        LinearLayout total = new LinearLayout(this);
+        total.setGravity(Gravity.BOTTOM);
+        total.addView(text(ScreenTime.duration(r.today), tablet ? 34 : 28, 300, WHITE));
+        String summary = ScreenTime.dayLevel(r.today);
+        String avg = ScreenTime.average(r);
+        if (!avg.isEmpty()) summary += "  ·  " + avg;
+        TextView level = text(summary, 13, 400, MUTED);
+        level.setPadding(dp(12), 0, 0, dp(5));
+        total.addView(level);
+        LinearLayout.LayoutParams tp = matchWidth();
+        tp.topMargin = dp(4);
+        tp.bottomMargin = dp(6);
+        screenTimeView.addView(total, tp);
+
+        int rows = Math.min(3, r.apps.size());
+        for (int i = 0; i < rows; i++) screenTimeView.addView(usageRow(r.apps.get(i), 14));
+        screenTimeView.setOnClickListener(v -> showScreenTimeDetails(r));
+    }
+
+    /** App name, an "Addictive"/"Heavy" tag when it applies, and its time today. */
+    private View usageRow(ScreenTime.AppUsage u, int sp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(4), 0, dp(4));
+        TextView name = text(u.label, sp, 400, 0xFFD0D0D0);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        String tag = ScreenTime.appLevel(u.millis);
+        if (!tag.isEmpty()) {
+            TextView t = text(tag, 10, 600, Color.BLACK);
+            t.setAllCaps(true);
+            t.setLetterSpacing(0.1f);
+            t.setPadding(dp(6), dp(2), dp(6), dp(2));
+            t.setBackgroundColor(tag.equals("Addictive") ? WHITE : MUTED);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(10);
+            row.addView(t, lp);
+        }
+        row.addView(text(ScreenTime.duration(u.millis), sp, 400, MUTED));
+        return row;
+    }
+
+    private void showScreenTimeDetails(ScreenTime.Report r) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(8), dp(24), dp(8));
+        box.addView(text("Today  " + ScreenTime.duration(r.today) + "  ·  "
+            + ScreenTime.dayLevel(r.today), 16, 400, WHITE));
+        if (r.weekAverage > 0) {
+            box.addView(text("7-day average  " + ScreenTime.duration(r.weekAverage), 14, 400, MUTED));
+        }
+        TextView legend = text("Heavy: 1h+ a day   Addictive: 2h+ a day", 12, 400, FAINT);
+        legend.setPadding(0, dp(6), 0, dp(10));
+        box.addView(legend);
+        int rows = Math.min(15, r.apps.size());
+        for (int i = 0; i < rows; i++) box.addView(usageRow(r.apps.get(i), 15));
+        if (rows == 0) box.addView(text("No app use yet today.", 15, 400, MUTED));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Screen time")
+            .setView(scroll)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Usage access", (d, w) -> startActivity(ScreenTime.accessSettings()))
+            .show();
+    }
+
+    // ---------------------------------------------------------------- Settings
+
+    /** Long-press on the clock. */
+    private void showSettings() {
+        String[] items = {
+            "Icon style: " + (colorIcons() ? "Color" : "Monochrome"),
+            "Essential apps",
+            "Screen time access",
+            "Default home app",
+        };
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Launcher settings")
+            .setItems(items, (d, which) -> {
+                if (which == 0) {
+                    prefs.edit().putBoolean(KEY_COLOR_ICONS, !colorIcons()).apply();
+                    iconCache.clear();
+                    renderPins();
+                    adapter.notifyDataSetChanged();
+                } else if (which == 1) {
+                    showEssentials();
+                } else if (which == 2) {
+                    startActivity(ScreenTime.accessSettings());
+                } else {
+                    startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+                }
+            })
+            .show();
+    }
+
+    /** Brave, F-Droid and FUTO Keyboard: installed ones open, missing ones go to their download page. */
+    private void showEssentials() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(4), dp(24), dp(4));
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Essential apps")
+            .setView(box)
+            .setPositiveButton("Close", null)
+            .create();
+        for (Essentials.Item item : Essentials.ITEMS) {
+            boolean have = Essentials.installed(this, item);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(10), 0, dp(10));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.addView(text(item.name, 17, 400, WHITE));
+            texts.addView(text(item.description, 13, 400, MUTED));
+            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView action = text(have ? "Open" : "Get", 13, 600, have ? MUTED : Color.BLACK);
+            action.setAllCaps(true);
+            action.setPadding(dp(12), dp(6), dp(12), dp(6));
+            if (!have) action.setBackgroundColor(WHITE);
+            row.addView(action);
+            row.setOnClickListener(v -> {
+                dialog.dismiss();
+                Essentials.open(this, item);
+            });
+            box.addView(row);
+        }
+        dialog.show();
     }
 
     // ---------------------------------------------------------------- Gestures
@@ -386,21 +622,6 @@ public class MainActivity extends Activity {
         return prefs.getBoolean(KEY_COLOR_ICONS, true);
     }
 
-    /** Long-press on the clock: choose between coloured and black-and-white icons. */
-    private void showIconStyleMenu() {
-        String[] items = {"Ikon berwarna", "Ikon hitam-putih"};
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Gaya ikon")
-            .setSingleChoiceItems(items, colorIcons() ? 0 : 1, (d, which) -> {
-                prefs.edit().putBoolean(KEY_COLOR_ICONS, which == 0).apply();
-                iconCache.clear();
-                renderPins();
-                adapter.notifyDataSetChanged();
-                d.dismiss();
-            })
-            .show();
-    }
-
     /** Puts the app's icon (coloured or flat white, per setting) left of the label. */
     private void setIcon(TextView t, App app, int sizeDp) {
         int size = dp(sizeDp);
@@ -442,9 +663,14 @@ public class MainActivity extends Activity {
         List<String> ids = new ArrayList<>();
         String saved = prefs.getString(KEY_PINS, null);
         if (saved == null) {
-            for (String pkg : DEFAULT_PINS) {
-                App a = firstOfPackage(pkg);
-                if (a != null) ids.add(a.component.flattenToString());
+            for (String[] choices : DEFAULT_PINS) {
+                for (String pkg : choices) {
+                    App a = firstOfPackage(pkg);
+                    if (a != null) {
+                        ids.add(a.component.flattenToString());
+                        break;
+                    }
+                }
             }
             savePins(ids);
         } else if (!saved.isEmpty()) {
@@ -453,16 +679,19 @@ public class MainActivity extends Activity {
         return ids;
     }
 
-    /** The Phone entry of com.android.contacts is the dialer, not the contact list. */
+    /**
+     * The package's launcher entry. com.android.contacts holds the dialer on Xiaomi and
+     * Huawei but only the contact list elsewhere, so from it only a dialer entry counts.
+     */
     private App firstOfPackage(String pkg) {
-        App first = null;
+        boolean dialerOnly = pkg.equals("com.android.contacts");
         for (App a : allApps) {
             if (!a.component.getPackageName().equals(pkg)) continue;
             String cls = a.component.getClassName();
-            if (cls.contains("Dialer") || cls.contains("TwelveKey")) return a;
-            if (first == null) first = a;
+            boolean dialer = cls.contains("Dialer") || cls.contains("TwelveKey");
+            if (dialer || !dialerOnly) return a;
         }
-        return first;
+        return null;
     }
 
     private void savePins(List<String> ids) {
@@ -484,7 +713,7 @@ public class MainActivity extends Activity {
         if (ids.remove(id)) {
             savePins(ids);
         } else if (ids.size() >= MAX_PINS) {
-            Toast.makeText(this, "Maksimal " + MAX_PINS + " aplikasi di Home", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Home holds up to " + MAX_PINS + " apps", Toast.LENGTH_SHORT).show();
             return;
         } else {
             ids.add(id);
@@ -496,8 +725,8 @@ public class MainActivity extends Activity {
     private void showAppMenu(App app) {
         boolean pinned = pinIds().contains(app.component.flattenToString());
         String[] items = {
-            pinned ? "Hapus dari Home" : "Tambah ke Home",
-            "Info aplikasi",
+            pinned ? "Remove from Home" : "Add to Home",
+            "App info",
             "Uninstall",
         };
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
@@ -525,7 +754,7 @@ public class MainActivity extends Activity {
         try {
             startActivity(i);
         } catch (Exception e) {
-            Toast.makeText(this, "Tidak bisa membuka " + app.label, Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Can't open " + app.label, Toast.LENGTH_SHORT).show();
             loadApps();
         }
     }
@@ -544,14 +773,51 @@ public class MainActivity extends Activity {
         public View getView(int p, View convert, ViewGroup parent) {
             TextView t = (TextView) convert;
             if (t == null) {
-                t = new TextView(MainActivity.this);
-                style(t, 19, "sans-serif-light");
-                t.setPadding(0, dp(10), 0, dp(10));
+                t = text("", tablet ? 20 : 18, 300, WHITE);
+                t.setPadding(0, dp(9), 0, dp(9));
             }
             App app = shownApps.get(p);
             t.setText(app.label);
-            setIcon(t, app, 32);
+            setIcon(t, app, tablet ? 36 : 32);
             return t;
         }
+    }
+
+    // ---------------------------------------------------------------- Helpers
+
+    private TextView text(String s, int sp, int weight, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        styleText(t, sp, weight, color);
+        return t;
+    }
+
+    private void styleText(TextView t, int sp, int weight, int color) {
+        t.setTextColor(color);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTypeface(font(weight));
+    }
+
+    /** System sans-serif at the given weight (100-900); named families before Android 9. */
+    private static Typeface font(int weight) {
+        if (Build.VERSION.SDK_INT >= 28) return Typeface.create(Typeface.SANS_SERIF, weight, false);
+        if (weight <= 300) return Typeface.create("sans-serif-light", Typeface.NORMAL);
+        if (weight >= 500) return Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        return Typeface.SANS_SERIF;
+    }
+
+    private View line() {
+        View v = new View(this);
+        v.setBackgroundColor(LINE);
+        return v;
+    }
+
+    private LinearLayout.LayoutParams matchWidth() {
+        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 }

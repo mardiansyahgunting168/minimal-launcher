@@ -1,53 +1,86 @@
 # Minimal Launcher
 
-A small, distraction-free Android home screen: a clock, the date and a few
-pinned apps on black. Swipe up and the keyboard is already open: type a few
-letters and press Enter to start an app.
+A calm Android home screen for phones and tablets: the date, a large clock, how much
+you have used your phone today, and a few pinned apps on black. Swipe up and the
+keyboard is already open: type a few letters and press Enter to start an app.
 
-No ads, no tracking, no network access, no dependencies. About 25 KB.
+No ads, no tracking, no network access, no dependencies. About 30 KB.
 
 <p align="center">
-  <img src="docs/screenshots/home-color.png" width="240" alt="Home screen with coloured icons">
+  <img src="docs/screenshots/home.png" width="240" alt="Home screen with clock, screen time and pinned apps">
   <img src="docs/screenshots/drawer-search.png" width="240" alt="App list with the keyboard open">
-  <img src="docs/screenshots/home-mono.png" width="240" alt="Home screen with black-and-white icons">
+</p>
+<p align="center">
+  <img src="docs/screenshots/tablet-landscape.png" width="496" alt="Tablet in landscape: clock and screen time left, apps right">
 </p>
 
 ## Features
 
-- **Home screen**: large clock, date, and up to 8 pinned apps.
+- **Home screen**: date, clock, today's screen time and up to 8 pinned apps.
+- **Screen time**: today's total, rated *Balanced* (under 2h), *Moderate* (2–4h) or
+  *High* (4h+), next to your 7-day average. The three most used apps are listed;
+  an app used 1h+ today is tagged **Heavy**, 2h+ **Addictive**. Tap for every app.
 - **App list**: swipe up for every app A–Z. The search field is focused and the
   keyboard opens at once; Enter starts the first match. Scrolling hides the keyboard.
-- **Two icon styles**: the apps' own colours in a uniform circle, or flat white
-  glyphs in a thin ring. Long-press the clock to switch.
-- **Gestures**: swipe up for apps, swipe down for notifications, swipe down at
-  the top of the list (or press Back) to close it.
-- **App menu**: long-press any app to pin or unpin it, open App info, or uninstall.
-- Updates itself when apps are installed, updated or removed.
+- **Icons**: the apps' own colours in a uniform circle, or flat white glyphs.
+- **Phones and tablets**: phones stay in portrait. Tablets rotate, keep text to a
+  readable width, and in landscape put the clock and screen time beside the apps.
+- **Essential apps**: shows whether Brave, F-Droid and FUTO Keyboard are installed and
+  opens them, or their official download page.
 
 | Action | Result |
 | --- | --- |
-| Swipe up / tap the hint | Open the app list with the keyboard |
+| Swipe up / tap *Swipe up for apps* | App list with the keyboard open |
 | Type + Enter | Start the first matching app |
-| Swipe down on Home | Open notifications |
-| Tap the clock | Open the Clock app |
-| Long-press the clock | Choose the icon style |
-| Long-press an app | Pin to Home, App info, Uninstall |
+| Swipe down on Home | Notifications |
+| Tap the clock | Clock app |
+| Long-press the clock | Launcher settings |
+| Tap screen time | Today's use of every app |
+| Long-press an app | Add to / remove from Home, App info, Uninstall |
 
-## Requirements
+**Launcher settings**: icon style, essential apps, screen time access, default home app.
 
-- Android 8.0 (API 26) or newer. Monochrome icons use the themed-icon layer on
-  Android 13+ and fall back to an outline built from the icon on older versions.
-- To build: JDK 17 and the Android SDK command-line tools with
-  `build-tools;35.0.0` and `platforms;android-34`. Gradle is not needed.
+## Set up a device
+
+With one phone or tablet connected over adb:
+
+```bash
+./build.sh
+scripts/setup-device.sh            # or: scripts/setup-device.sh <serial>
+```
+
+`setup-device.sh`:
+
+1. installs Minimal Launcher, makes it the Home app and grants it usage access for
+   screen time;
+2. downloads and installs **F-Droid** (signing certificate and PGP signature checked)
+   and **FUTO Keyboard** (latest GitHub release; checksum and signing certificate
+   checked), and makes FUTO the default keyboard;
+3. opens **Brave** in the Play Store, waits while you tap *Install*, then makes it the
+   default browser. Brave does not publish stable APKs outside app stores.
+
+Apps that are already installed are left alone. Android does not let an app install
+other apps silently, so this runs from a computer over adb rather than from the
+launcher itself.
+
+To install only the launcher: `scripts/install.sh [serial]`. Without adb, install
+`dist/MinimalLauncher.apk`, choose **Minimal** under *Settings → Apps → Default apps →
+Home app*, and allow it under *Settings → Usage access* for screen time.
+
+On some Xiaomi/HyperOS builds, full-screen gestures are only offered with the system
+launcher; with any other launcher the three navigation buttons are used.
 
 ## Build
+
+Requirements: JDK 17 and the Android SDK with `build-tools;35.0.0` and
+`platforms;android-34`. Gradle is not used.
 
 ```bash
 ./build.sh                # writes dist/MinimalLauncher.apk
 ```
 
-`build.sh` runs `aapt2`, `javac`, `d8`, `zipalign` and `apksigner` directly. It
-finds the SDK through `ANDROID_HOME` (default `~/Library/Android/sdk`); override
+`build.sh` runs `aapt2`, `javac`, `d8`, `zipalign` and `apksigner` directly. It finds
+the SDK through `ANDROID_HOME` (default `~/Library/Android/sdk`); set
 `BUILD_TOOLS_VERSION` or `PLATFORM` to use other installed versions.
 
 ### Signing
@@ -65,22 +98,19 @@ storePassword=…
 keyAlias=…
 ```
 
-Both files are ignored by git. Android only installs an update signed with the
-same key as the installed copy, so keep the release key safe.
+Both files are ignored by git. Android only installs an update signed with the same
+key as the installed copy, so keep the release key safe.
 
-## Install
+## How screen time is measured
 
-```bash
-scripts/install.sh            # one device connected
-scripts/install.sh <serial>   # pick a device from `adb devices`
-```
+`ScreenTime.java` reads the system's usage events since midnight, the same source as
+Digital Wellbeing. An app counts as in use from the moment one of its activities
+resumes until all of them have paused or the screen turns off. Only apps that appear
+in the app list are counted; the launcher itself is not. The 7-day average covers the
+previous seven days that have any use.
 
-The script installs the APK and makes it the default Home app. To do it by hand,
-install the APK and choose **Minimal** under
-*Settings → Apps → Default apps → Home app*.
-
-On some Xiaomi/HyperOS builds, full-screen gesture navigation is only offered with
-the system launcher; with a third-party launcher the three navigation buttons are used.
+This needs the *Usage access* special permission, which the setup script grants and
+the Home screen asks for when it is missing. The data never leaves the device.
 
 ## Project layout
 
@@ -89,18 +119,21 @@ app/
   AndroidManifest.xml
   res/drawable/ic_launcher.xml        app icon (vector)
   src/com/local/minimal/
-    MainActivity.java                 home screen, app list, gestures, pins
+    MainActivity.java                 home screen, app list, gestures, settings
+    ScreenTime.java                   usage events -> per-app time today, 7-day average
     IconRenderer.java                 coloured and black-and-white icons
+    Essentials.java                   Brave, F-Droid, FUTO Keyboard: status and links
 build.sh                              build and sign without Gradle
-scripts/install.sh                    install over adb and set as Home
+scripts/install.sh                    install the launcher over adb
+scripts/setup-device.sh               launcher + essential apps + defaults over adb
 .github/workflows/build.yml           CI build; APK attached to v* tag releases
 ```
 
 ## Continuous integration
 
 Every push and pull request builds the APK and uploads it as a workflow artifact.
-Pushing a tag such as `v1.2.0` also publishes a GitHub release with the APK.
-To sign CI builds with the release key, add these repository secrets:
+Pushing a tag such as `v1.3.0` also publishes a GitHub release with the APK. To sign
+CI builds with the release key, add these repository secrets:
 
 | Secret | Value |
 | --- | --- |
@@ -112,9 +145,9 @@ Without them CI signs with a throwaway debug key.
 
 ## Privacy
 
-The launcher requests a single permission, `EXPAND_STATUS_BAR`, to open the
-notification shade. It has no internet permission and collects nothing. Pinned
-apps and the icon style are stored in the app's private preferences.
+Permissions: `EXPAND_STATUS_BAR` to open notifications, and `PACKAGE_USAGE_STATS`
+(granted by you) for screen time. No internet permission; nothing is collected or
+sent. Pinned apps and settings live in the app's private storage.
 
 ## License
 

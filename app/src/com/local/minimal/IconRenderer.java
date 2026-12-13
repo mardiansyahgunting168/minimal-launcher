@@ -72,9 +72,14 @@ final class IconRenderer {
                 d.draw(c);
             }
         } else {
+            // Legacy (non-adaptive) icon: centre it on a dark disc so it matches the rest.
+            Paint disc = new Paint(Paint.ANTI_ALIAS_FLAG);
+            disc.setColor(0xFF222222);
+            c.drawCircle(size / 2f, size / 2f, size / 2f, disc);
             Drawable d = icon.getConstantState() != null
                 ? icon.getConstantState().newDrawable().mutate() : icon.mutate();
-            d.setBounds(0, 0, size, size);
+            int inset = Math.round(size * 0.16f);
+            d.setBounds(inset, inset, size - inset, size - inset);
             d.draw(c);
         }
         return out;
