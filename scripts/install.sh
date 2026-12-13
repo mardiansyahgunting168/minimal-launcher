@@ -20,5 +20,12 @@ fi
 "${ADB[@]}" install -r "$APK"
 "${ADB[@]}" shell cmd role add-role-holder android.app.role.HOME "$PKG" 0
 "${ADB[@]}" shell appops set "$PKG" GET_USAGE_STATS allow
+# Calendar events, and "Display over other apps" for the lock screen (turned on in
+# Launcher settings). The always-on clock becomes the screen saver while charging.
+"${ADB[@]}" shell pm grant "$PKG" android.permission.READ_CALENDAR || true
+"${ADB[@]}" shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
+"${ADB[@]}" shell settings put secure screensaver_components "${PKG}/.ClockDream"
+"${ADB[@]}" shell settings put secure screensaver_enabled 1
+"${ADB[@]}" shell settings put secure screensaver_activate_on_sleep 1
 "${ADB[@]}" shell input keyevent KEYCODE_HOME
 echo "Installed and set as Home: $PKG"

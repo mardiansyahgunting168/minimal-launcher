@@ -28,8 +28,16 @@ No ads, no tracking, no network access, no dependencies. About 30 KB.
   The total is rated *Balanced* (under 2h a day), *Moderate* (2–4h) or *High* (4h+).
   The three most used apps are listed; an app used 1h+ a day is tagged **Heavy**,
   2h+ **Addictive**, so habit-forming apps stand out. Tap for every app.
-- **Calendar**: this week on phones, the whole month on tablets. Tap it for a month
-  view you can page through, with a shortcut to your calendar app.
+- **Calendar with your events**: this week on phones, the whole month on tablets; days
+  with events have a dot. Tap it for a *Day*, *Week* or *Month* view you can page
+  through, listing every event of that period. Tap a day for its schedule, an event to
+  open it in your calendar app. Events come from the calendars on the device (Google,
+  Exchange...) after you allow calendar access.
+- **Lock screen**: the date, clock and next three events, shown when the screen turns
+  on. Swipe up to unlock: your PIN, pattern or fingerprint still protect the phone.
+  Turn it on in Launcher settings.
+- **Always-on clock**: the same face as Android's screen saver while charging or docked,
+  dimmed and shifting slightly every minute against burn-in.
 - **App list**: swipe up for every app A–Z. The search field is focused and the
   keyboard opens at once; Enter starts the first match. Scrolling hides the keyboard.
 - **Icons**: the apps' own colours in a uniform circle, or flat white glyphs.
@@ -44,15 +52,16 @@ No ads, no tracking, no network access, no dependencies. About 30 KB.
 | Type + Enter | Start the first matching app |
 | Swipe down on Home | Notifications |
 | Swipe sideways | Nothing: only a tap opens an app |
-| Tap the calendar | Month view |
+| Tap the calendar | Day / Week / Month view with events |
+| Swipe up on the lock screen | Unlock (system PIN or fingerprint) |
 | Tap *Day* / *Week* | Screen time for today or the last 7 days |
 | Tap the clock | Clock app |
 | Long-press the clock | Launcher settings |
 | Tap screen time | Use of every app in the chosen period |
 | Long-press an app | Add to / remove from Home, App info, Uninstall |
 
-**Launcher settings**: icon style, screen time period, essential apps, screen time
-access, default home app, about. Menus open as one consistent bottom sheet.
+**Launcher settings**: icon style, screen time period, lock screen, always-on clock,
+essential apps, screen time access, set as default launcher, about. Menus open as one consistent bottom sheet.
 
 ## Set up a device
 
@@ -115,6 +124,26 @@ keyAlias=…
 Both files are ignored by git. Android only installs an update signed with the same
 key as the installed copy, so keep the release key safe.
 
+## Lock screen and always-on clock: what Android allows
+
+Android does not let an app replace the system lock screen or the manufacturer's
+always-on display. Minimal does the closest things an app can:
+
+- **Lock screen** (`LockActivity`, `LockService`): when the screen turns off, the
+  launcher opens its clock face *over* the system lock screen, so it is what you see
+  when the screen turns on. Swiping up hands over to the system lock screen. It needs
+  *Display over other apps*, and runs a quiet notification so Android keeps it alive. It
+  stays off during calls. Some Xiaomi/HyperOS builds also need *Show on lock screen* and
+  *Display pop-up windows while running in the background* under the app's *Other
+  permissions*, and the app excluded from battery restrictions.
+- **Always-on clock** (`ClockDream`): Android's screen saver, which runs while the
+  device charges or is docked. Choose *Minimal clock* under *Settings → Display →
+  Screen saver*, or let the setup script do it. A real always-on display, with the
+  screen in its low-power mode, is only available to the system.
+
+`setup-device.sh` and `install.sh` grant calendar access and *Display over other apps*
+and set the screen saver; the lock screen itself is turned on in Launcher settings.
+
 ## How screen time is measured
 
 `ScreenTime.java` reads the system's usage events since midnight, the same source as
@@ -136,7 +165,12 @@ app/
   src/com/local/minimal/
     MainActivity.java                 home screen, app list, gestures, settings
     ScreenTime.java                   usage events -> per-app time per day and week
-    CalendarView.java                 week row and month grid
+    CalendarView.java                 week row and month grid, event dots
+    Events.java                       calendar provider -> events of a period
+    ClockFace.java                    date, clock and next events
+    LockActivity.java                 clock face over the system lock screen
+    LockService.java                  opens it when the screen turns off
+    ClockDream.java                   always-on clock as the screen saver
     Sheet.java                        the bottom sheet every menu uses
     Ui.java                           shared colours, type and sizes
     IconRenderer.java                 coloured and black-and-white icons

@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - 2026-12-13
+
+### Added
+- Calendar sheet with *Day*, *Week* and *Month* views, previous/next and *Today*. Each
+  lists the events of that period by day; tap a day in the grid for its schedule, an
+  event to open it in the calendar app. Days with events have a dot, on Home too.
+- Lock screen: date, clock and the next three events over the system lock screen when
+  the screen turns on; swipe up to unlock with the system PIN or fingerprint. Turned on
+  in Launcher settings; needs *Display over other apps*.
+- Always-on clock: the same face as a screen saver while charging or docked, dimmed and
+  moving slightly every minute.
+- The setup and install scripts grant calendar access and *Display over other apps*,
+  and set the always-on clock as screen saver.
+- *Set as default launcher* in Launcher settings: the system's Home app dialog on
+  Android 10+, the Home app setting otherwise (or when the dialog is refused). Shows a
+  check mark once Minimal is the Home app.
+
+### Fixed
+- In the app list, a tap on an empty part of the screen, such as the side margins on a
+  tablet in landscape, reached the hidden Home screen below and opened the calendar or
+  screen time. The app list now keeps every touch, and Home is hidden while it is open.
+
 ## [1.4.0] - 2026-12-13
 
 ### Added

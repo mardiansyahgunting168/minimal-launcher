@@ -72,11 +72,16 @@ public class MainActivity extends Activity {
         {"com.miui.calculator", "com.google.android.calculator", "com.android.calculator2"},
     };
     private static final int MAX_PINS = 8;
-    private static final String PREFS = "launcher";
+    static final String PREFS = "launcher";
     private static final String KEY_PINS = "pins_v2";
     private static final String KEY_COLOR_ICONS = "color_icons";
 
     private static final String KEY_WEEK_VIEW = "screen_time_week";
+    private static final String KEY_CALENDAR_MODE = "calendar_mode";
+    private static final String KEY_ASKED_CALENDAR = "asked_calendar";
+    private static final int REQUEST_CALENDAR = 1;
+    private static final int REQUEST_HOME = 2;
+    private static final int DAY = 0, WEEK = 1, MONTH = 2;
     private static final String CREDIT = "Aplikasi ini dibuat oleh Mardiansyah Gunting";
 
     private static final int WHITE = Ui.WHITE;
@@ -124,7 +129,7 @@ public class MainActivity extends Activity {
     /** Redraws the calendar when the day changes or the clock is set. */
     private final BroadcastReceiver dateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
-            calendar.show(Calendar.getInstance());
+            showHomeCalendar();
         }
     };
 
@@ -158,8 +163,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        calendar.show(Calendar.getInstance());
+        showHomeCalendar();
         refreshScreenTime();
+        LockService.start(this);
     }
 
     @Override
@@ -230,7 +236,7 @@ public class MainActivity extends Activity {
 
         // Phones show this week in one row; tablets have room for the month.
         calendar = new CalendarView(this, !tablet, tablet ? 40 : 38);
-        calendar.setOnClickListener(v -> showCalendar(Calendar.getInstance()));
+        calendar.setOnClickListener(v -> showCalendar(calendarMode(), Calendar.getInstance()));
         LinearLayout.LayoutParams calp = matchWidth();
         calp.topMargin = dp(tablet ? 40 : 28);
         if (!wide) info.addView(calendar, calp);
@@ -308,6 +314,9 @@ public class MainActivity extends Activity {
         drawer.setOrientation(LinearLayout.VERTICAL);
         drawer.setBackgroundColor(Color.BLACK);
         drawer.setVisibility(View.GONE);
+        // Home stays underneath: a tap on an empty part of the list (its side margins,
+        // below the last app) must stop here, not open the calendar or screen time.
+        drawer.setClickable(true);
 
         search = new EditText(this);
         search.setHint("Search apps");
@@ -448,14 +457,18 @@ public class MainActivity extends Activity {
 
     /** "DAY  WEEK": the chosen period is white, the other faint. */
     private View periodToggle(boolean week, java.util.function.Consumer<Boolean> onChange) {
+        return toggle(new String[] {"Day", "Week"}, week ? 1 : 0, i -> onChange.accept(i == 1));
+    }
+
+    /** Spaced capitals side by side; the chosen one is white, the others faint. */
+    private View toggle(String[] names, int chosen, java.util.function.IntConsumer onChange) {
         LinearLayout box = new LinearLayout(this);
-        String[] names = {"Day", "Week"};
-        for (int i = 0; i < 2; i++) {
-            boolean isWeek = i == 1;
+        for (int i = 0; i < names.length; i++) {
+            int index = i;
             TextView t = Ui.label(this, names[i]);
-            t.setTextColor(isWeek == week ? WHITE : FAINT);
-            t.setPadding(dp(10), dp(8), dp(i == 1 ? 0 : 10), dp(8));
-            t.setOnClickListener(v -> onChange.accept(isWeek));
+            t.setTextColor(i == chosen ? WHITE : FAINT);
+            t.setPadding(dp(10), dp(8), dp(i == names.length - 1 ? 0 : 10), dp(8));
+            t.setOnClickListener(v -> onChange.accept(index));
             box.addView(t);
         }
         return box;
@@ -519,34 +532,196 @@ public class MainActivity extends Activity {
         sheet.show();
     }
 
-    private void showCalendar(Calendar month) {
+    // ---------------------------------------------------------------- Calendar
+
+    /** The Home calendar, with a dot on the days that have events. */
+    private void showHomeCalendar() {
+        Calendar now = Calendar.getInstance();
+        int mode = tablet ? MONTH : WEEK;
+        Calendar[] range = range(mode, now);
+        calendar.setMarked(markedDays(Events.load(this, range[0].getTimeInMillis(), range[1].getTimeInMillis())));
+        calendar.show(now);
+    }
+
+    private int calendarMode() {
+        return prefs.getInt(KEY_CALENDAR_MODE, MONTH);
+    }
+
+    /**
+     * The calendar sheet: Day, Week or Month around {@code anchor}, then every event in
+     * that period by day. Tap a day in the grid for that day, an event to open it.
+     */
+    private void showCalendar(int mode, Calendar anchor) {
+        prefs.edit().putInt(KEY_CALENDAR_MODE, mode).apply();
         Sheet sheet = new Sheet(this, null);
-        CalendarView full = new CalendarView(this, false, 44);
-        full.show(month);
-        sheet.view(full);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = Ui.label(this, rangeTitle(mode, anchor));
+        title.setTextColor(MUTED);
+        head.addView(title, Ui.weight(1f));
+        head.addView(toggle(new String[] {"Day", "Week", "Month"}, mode, m -> {
+            sheet.dismiss();
+            showCalendar(m, anchor);
+        }));
+        head.setPadding(0, 0, 0, dp(8));
+        sheet.view(head);
+
+        Calendar[] range = range(mode, anchor);
+        List<Events.Event> events = Events.load(this, range[0].getTimeInMillis(), range[1].getTimeInMillis());
+        if (mode != DAY) {
+            CalendarView grid = new CalendarView(this, mode == WEEK, 44);
+            grid.hideTitle();
+            grid.setMarked(markedDays(events));
+            grid.setOnDay(d -> { sheet.dismiss(); showCalendar(DAY, d); });
+            grid.show(anchor);
+            sheet.view(grid);
+        }
 
         LinearLayout nav = new LinearLayout(this);
         nav.setPadding(0, dp(8), 0, 0);
         TextView prev = Ui.label(this, "‹ Previous");
         TextView next = Ui.label(this, "Next ›");
+        TextView today = Ui.label(this, "Today");
         next.setGravity(Gravity.END);
-        prev.setTextColor(MUTED);
-        next.setTextColor(MUTED);
-        prev.setPadding(0, dp(12), 0, dp(12));
-        next.setPadding(0, dp(12), 0, dp(12));
-        prev.setOnClickListener(v -> { sheet.dismiss(); showCalendar(shift(month, -1)); });
-        next.setOnClickListener(v -> { sheet.dismiss(); showCalendar(shift(month, 1)); });
-        nav.addView(prev, Ui.weight(1f));
-        nav.addView(next, Ui.weight(1f));
+        today.setGravity(Gravity.CENTER_HORIZONTAL);
+        for (TextView t : new TextView[] {prev, today, next}) {
+            t.setTextColor(MUTED);
+            t.setPadding(0, dp(12), 0, dp(12));
+            nav.addView(t, Ui.weight(1f));
+        }
+        prev.setOnClickListener(v -> { sheet.dismiss(); showCalendar(mode, shift(mode, anchor, -1)); });
+        next.setOnClickListener(v -> { sheet.dismiss(); showCalendar(mode, shift(mode, anchor, 1)); });
+        today.setOnClickListener(v -> { sheet.dismiss(); showCalendar(mode, Calendar.getInstance()); });
         sheet.view(nav);
+
+        if (!Events.hasAccess(this)) {
+            sheet.item("Show your events", "Allow access to the calendars on this device", null,
+                this::askCalendarAccess);
+        } else if (events.isEmpty()) {
+            sheet.note(mode == DAY ? "No events this day." : mode == WEEK ? "No events this week." : "No events this month.");
+        } else {
+            addAgenda(sheet, events, range);
+        }
         sheet.item("Open calendar app", null, null, this::openCalendarApp);
         sheet.show();
     }
 
-    private static Calendar shift(Calendar month, int by) {
-        Calendar c = (Calendar) month.clone();
-        c.add(Calendar.MONTH, by);
+    /**
+     * Events under a heading per day; an event over several days is listed on each. When
+     * the period includes today, the list starts at today.
+     */
+    private void addAgenda(Sheet sheet, List<Events.Event> events, Calendar[] range) {
+        java.text.SimpleDateFormat dayName = new java.text.SimpleDateFormat("EEEE, d MMMM", Locale.getDefault());
+        // A period that includes today lists from today on: past days are rarely wanted.
+        Calendar day = (Calendar) range[0].clone();
+        Calendar today = range(DAY, Calendar.getInstance())[0];
+        if (today.after(day) && today.before(range[1])) day = today;
+        while (day.before(range[1])) {
+            long from = day.getTimeInMillis();
+            Calendar nextDay = (Calendar) day.clone();
+            nextDay.add(Calendar.DAY_OF_MONTH, 1);
+            long to = nextDay.getTimeInMillis();
+            boolean first = true;
+            for (Events.Event e : events) {
+                if (e.end <= from || e.begin >= to) continue;
+                if (first) {
+                    TextView h = Ui.label(this, dayName.format(day.getTime()));
+                    h.setTextColor(sameDay(day, Calendar.getInstance()) ? WHITE : FAINT);
+                    h.setPadding(0, dp(16), 0, dp(2));
+                    sheet.view(h);
+                    first = false;
+                }
+                sheet.item(e.title, Events.time(this, e), null, () -> Events.open(this, e));
+            }
+            day = nextDay;
+        }
+    }
+
+    private void askCalendarAccess() {
+        boolean asked = prefs.getBoolean(KEY_ASKED_CALENDAR, false);
+        if (asked && !shouldShowRequestPermissionRationale(android.Manifest.permission.READ_CALENDAR)) {
+            // Denied for good: only the app's settings page can turn it on now.
+            Toast.makeText(this, "Allow Calendar under Permissions", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", getPackageName(), null)));
+            return;
+        }
+        prefs.edit().putBoolean(KEY_ASKED_CALENDAR, true).apply();
+        requestPermissions(new String[] {android.Manifest.permission.READ_CALENDAR}, REQUEST_CALENDAR);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != REQUEST_CALENDAR || !Events.hasAccess(this)) return;
+        showHomeCalendar();
+        showCalendar(calendarMode(), Calendar.getInstance());
+    }
+
+    /** [start, end) of the day, week or month containing {@code anchor}, at local midnight. */
+    private static Calendar[] range(int mode, Calendar anchor) {
+        Calendar start = (Calendar) anchor.clone();
+        start.set(Calendar.HOUR_OF_DAY, 0);
+        start.set(Calendar.MINUTE, 0);
+        start.set(Calendar.SECOND, 0);
+        start.set(Calendar.MILLISECOND, 0);
+        Calendar end = (Calendar) start.clone();
+        if (mode == DAY) {
+            end.add(Calendar.DAY_OF_MONTH, 1);
+        } else if (mode == WEEK) {
+            int back = (start.get(Calendar.DAY_OF_WEEK) - start.getFirstDayOfWeek() + 7) % 7;
+            start.add(Calendar.DAY_OF_MONTH, -back);
+            end = (Calendar) start.clone();
+            end.add(Calendar.DAY_OF_MONTH, 7);
+        } else {
+            start.set(Calendar.DAY_OF_MONTH, 1);
+            end = (Calendar) start.clone();
+            end.add(Calendar.MONTH, 1);
+        }
+        return new Calendar[] {start, end};
+    }
+
+    /** "Sunday, 13 December", "7 – 13 Dec 2026" or "December 2026". */
+    private static String rangeTitle(int mode, Calendar anchor) {
+        Locale l = Locale.getDefault();
+        if (mode == DAY) return new java.text.SimpleDateFormat("EEEE, d MMMM yyyy", l).format(anchor.getTime());
+        if (mode == MONTH) return new java.text.SimpleDateFormat("MMMM yyyy", l).format(anchor.getTime());
+        Calendar[] r = range(WEEK, anchor);
+        Calendar last = (Calendar) r[1].clone();
+        last.add(Calendar.DAY_OF_MONTH, -1);
+        return new java.text.SimpleDateFormat("d MMM", l).format(r[0].getTime()) + " – "
+            + new java.text.SimpleDateFormat("d MMM yyyy", l).format(last.getTime());
+    }
+
+    private static Calendar shift(int mode, Calendar anchor, int by) {
+        Calendar c = (Calendar) anchor.clone();
+        c.add(mode == DAY ? Calendar.DAY_OF_MONTH : mode == WEEK ? Calendar.WEEK_OF_YEAR : Calendar.MONTH, by);
         return c;
+    }
+
+    /** Every day an event touches, as {@link CalendarView#key}. */
+    private static java.util.Set<Integer> markedDays(List<Events.Event> events) {
+        java.util.Set<Integer> days = new java.util.HashSet<>();
+        for (Events.Event e : events) {
+            Calendar d = Calendar.getInstance();
+            d.setTimeInMillis(e.begin);
+            // An event ending exactly at midnight does not touch the next day.
+            for (int i = 0; i < 62 && d.getTimeInMillis() < e.end; i++) {
+                days.add(CalendarView.key(d));
+                d.add(Calendar.DAY_OF_MONTH, 1);
+                d.set(Calendar.HOUR_OF_DAY, 0);
+                d.set(Calendar.MINUTE, 0);
+                d.set(Calendar.SECOND, 0);
+                d.set(Calendar.MILLISECOND, 0);
+            }
+        }
+        return days;
+    }
+
+    private static boolean sameDay(Calendar a, Calendar b) {
+        return a.get(Calendar.YEAR) == b.get(Calendar.YEAR)
+            && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR);
     }
 
     private void openCalendarApp() {
@@ -572,12 +747,94 @@ public class MainActivity extends Activity {
                 })
             .item("Screen time period", null, weekView() ? "Week" : "Day",
                 () -> setWeekView(!weekView()))
+            .item("Lock screen", "Clock and next events before you unlock",
+                LockService.enabled(this) ? "On" : "Off", this::toggleLockScreen)
+            .item("Always-on clock", "Screen saver while charging: choose Minimal clock", null,
+                this::openScreenSaverSettings)
             .item("Essential apps", "Brave, F-Droid, FUTO Keyboard", null, this::showEssentials)
             .item("Screen time access", null, null, () -> startActivity(ScreenTime.accessSettings()))
-            .item("Default home app", null, null, () -> startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)))
+            .item(isDefaultHome() ? "Default launcher" : "Set as default launcher",
+                isDefaultHome() ? "Minimal is your Home app" : "Use Minimal when you press Home",
+                isDefaultHome() ? "✓" : null, this::requestDefaultHome)
             .item("About", null, null, this::showAbout)
             .note(CREDIT)
             .show();
+    }
+
+    /**
+     * Turns the lock screen on or off. It needs "Display over other apps" to appear when
+     * the screen turns on; without it, this opens that setting first.
+     */
+    private void toggleLockScreen() {
+        boolean on = !LockService.enabled(this);
+        if (on && !Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Allow Minimal to display over other apps, then turn Lock screen on again",
+                Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.fromParts("package", getPackageName(), null)));
+            return;
+        }
+        LockService.setEnabled(this, on);
+        Toast.makeText(this, on ? "Lock screen on" : "Lock screen off", Toast.LENGTH_SHORT).show();
+    }
+
+    /** Whether pressing Home opens Minimal. */
+    private boolean isDefaultHome() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            android.app.role.RoleManager rm = getSystemService(android.app.role.RoleManager.class);
+            if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)) {
+                return rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME);
+            }
+        }
+        ResolveInfo home = getPackageManager().resolveActivity(
+            new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
+        return home != null && home.activityInfo != null && getPackageName().equals(home.activityInfo.packageName);
+    }
+
+    /**
+     * Asks the system to make Minimal the Home app: the role dialog on Android 10+, the
+     * Home app setting otherwise, or when already default (to switch back) or when the
+     * dialog is unavailable or refused.
+     */
+    private void requestDefaultHome() {
+        if (!isDefaultHome() && Build.VERSION.SDK_INT >= 29) {
+            android.app.role.RoleManager rm = getSystemService(android.app.role.RoleManager.class);
+            if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)) {
+                try {
+                    startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME), REQUEST_HOME);
+                    return;
+                } catch (android.content.ActivityNotFoundException e) {
+                    // Fall through to the settings page.
+                }
+            }
+        }
+        openHomeSettings();
+    }
+
+    private void openHomeSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
+        } catch (android.content.ActivityNotFoundException e) {
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code != REQUEST_HOME) return;
+        // Some builds (Huawei among them) close the role dialog at once, or the user
+        // dismissed it: offer the settings page, where the choice is always possible.
+        if (!isDefaultHome()) openHomeSettings();
+        else Toast.makeText(this, "Minimal is now your Home app", Toast.LENGTH_SHORT).show();
+    }
+
+    private void openScreenSaverSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_DREAM_SETTINGS));
+        } catch (android.content.ActivityNotFoundException e) {
+            Toast.makeText(this, "This device has no screen saver setting", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void showAbout() {
@@ -691,7 +948,8 @@ public class MainActivity extends Activity {
         drawer.setTranslationY(dp(40));
         drawer.setVisibility(View.VISIBLE);
         drawer.animate().alpha(1f).translationY(0).setDuration(160).start();
-        home.animate().alpha(0f).setDuration(160).start();
+        home.animate().alpha(0f).setDuration(160)
+            .withEndAction(() -> home.setVisibility(View.INVISIBLE)).start();
         showKeyboard();
     }
 
@@ -714,9 +972,11 @@ public class MainActivity extends Activity {
             drawer.animate().cancel();
             home.animate().cancel();
             drawer.setVisibility(View.GONE);
+            home.setVisibility(View.VISIBLE);
             home.setAlpha(1f);
             return;
         }
+        home.setVisibility(View.VISIBLE);
         home.animate().alpha(1f).setDuration(140).start();
         drawer.animate().alpha(0f).translationY(dp(40)).setDuration(140)
             .withEndAction(() -> drawer.setVisibility(View.GONE)).start();

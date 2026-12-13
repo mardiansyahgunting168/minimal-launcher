@@ -50,7 +50,14 @@ step "Minimal Launcher"
 "${ADB[@]}" install -r "$LAUNCHER_APK"
 "${ADB[@]}" shell cmd role add-role-holder android.app.role.HOME "$LAUNCHER_PKG" 0
 "${ADB[@]}" shell appops set "$LAUNCHER_PKG" GET_USAGE_STATS allow
-echo "Set as Home app, screen time on."
+# Calendar events, and "Display over other apps" for the lock screen (turned on in
+# Launcher settings). The always-on clock becomes the screen saver while charging.
+"${ADB[@]}" shell pm grant "$LAUNCHER_PKG" android.permission.READ_CALENDAR || true
+"${ADB[@]}" shell appops set "$LAUNCHER_PKG" SYSTEM_ALERT_WINDOW allow
+"${ADB[@]}" shell settings put secure screensaver_components "${LAUNCHER_PKG}/.ClockDream"
+"${ADB[@]}" shell settings put secure screensaver_enabled 1
+"${ADB[@]}" shell settings put secure screensaver_activate_on_sleep 1
+echo "Set as Home app; screen time, calendar and always-on clock on."
 
 step "F-Droid"
 if installed org.fdroid.fdroid; then
