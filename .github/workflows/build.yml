@@ -22,10 +22,9 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
+      # The runner image ships the Android SDK in $ANDROID_HOME.
       - name: Install SDK packages
-        run: sdkmanager "build-tools;35.0.0" "platforms;android-34"
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" "platforms;android-34" > /dev/null
 
       - name: Restore release key
         if: env.KEYSTORE_BASE64 != ''
@@ -47,9 +46,29 @@ jobs:
           name: MinimalLauncher
           path: dist/MinimalLauncher.apk
 
+      # A release is published for the manifest's versionName from the APK committed in
+      # releases/, signed locally with the release key. Without one, a CI build signed with
+      # the release key secrets is used; a debug-signed build is never published.
+      - name: Prepare release
+        id: release
+        if: github.event_name == 'push'
+        run: |
+          version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' app/AndroidManifest.xml)
+          apk="releases/MinimalLauncher-v$version.apk"
+          if [ ! -f "$apk" ]; then
+            [ -f "$RUNNER_TEMP/release.keystore" ] || { echo "No signed APK for v$version: skip release"; exit 0; }
+            apk="dist/MinimalLauncher-v$version.apk"
+            cp dist/MinimalLauncher.apk "$apk"
+          fi
+          awk -v v="$version" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.release.outputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/MinimalLauncher.apk
-          generate_release_notes: true
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: ${{ steps.release.outputs.tag }}
+          body_path: ${{ runner.temp }}/notes.md
+          files: ${{ steps.release.outputs.apk }}

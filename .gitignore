@@ -16,3 +16,6 @@ keystore.properties
 .vscode/
 *.iml
 .DS_Store
+
+# Signed release APKs are published from here
+!/releases/*.apk
