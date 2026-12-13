@@ -57,13 +57,23 @@ final class ScreenTime {
         final long today;
         /** Average daily total over the previous seven days that have any usage; 0 if none. */
         final long weekAverage;
+        /** Today's apps, most used first. */
         final List<AppUsage> apps;
-        Report(long today, long weekAverage, List<AppUsage> apps) {
+        /** Total over the last seven days, today included. */
+        final long week;
+        /** The last seven days' apps, most used first. */
+        final List<AppUsage> weekApps;
+        Report(long today, long weekAverage, List<AppUsage> apps, long week, List<AppUsage> weekApps) {
             this.today = today;
             this.weekAverage = weekAverage;
             this.apps = apps;
+            this.week = week;
+            this.weekApps = weekApps;
         }
     }
+
+    /** Days in the weekly view: today and the six before it. */
+    static final int WEEK_DAYS = 7;
 
     private ScreenTime() {}
 
@@ -85,25 +95,36 @@ final class ScreenTime {
         long midnight = startOfDay(now);
         Map<String, Long> today = foreground(c, midnight, now);
 
-        long weekSum = 0;
+        Map<String, Long> week = new HashMap<>(today);
+        long pastSum = 0;
         int daysWithUse = 0;
         for (int d = 1; d <= 7; d++) {
             long start = midnight - d * 24 * HOUR;
-            long total = sum(foreground(c, start, start + 24 * HOUR));
+            Map<String, Long> day = foreground(c, start, start + 24 * HOUR);
+            long total = sum(day);
             if (total > 0) {
-                weekSum += total;
+                pastSum += total;
                 daysWithUse++;
+            }
+            if (d < WEEK_DAYS) {
+                for (Map.Entry<String, Long> e : day.entrySet()) week.merge(e.getKey(), e.getValue(), Long::sum);
             }
         }
 
         PackageManager pm = c.getPackageManager();
+        return new Report(sum(today), daysWithUse == 0 ? 0 : pastSum / daysWithUse,
+            ranked(pm, today), sum(week), ranked(pm, week));
+    }
+
+    /** Apps with at least a minute of use, most used first. */
+    private static List<AppUsage> ranked(PackageManager pm, Map<String, Long> usage) {
         List<AppUsage> apps = new ArrayList<>();
-        for (Map.Entry<String, Long> e : today.entrySet()) {
+        for (Map.Entry<String, Long> e : usage.entrySet()) {
             if (e.getValue() < MINUTE) continue;
             apps.add(new AppUsage(e.getKey(), label(pm, e.getKey()), e.getValue()));
         }
         Collections.sort(apps, (a, b) -> Long.compare(b.millis, a.millis));
-        return new Report(sum(today), daysWithUse == 0 ? 0 : weekSum / daysWithUse, apps);
+        return apps;
     }
 
     /** Foreground time per launchable app between start and end. */
@@ -214,7 +235,7 @@ final class ScreenTime {
         return "Balanced";
     }
 
-    /** "Addictive", "Heavy" or "" for a single app's time today. */
+    /** "Addictive", "Heavy" or "" for a single app's use per day. */
     static String appLevel(long ms) {
         if (ms >= APP_ADDICTIVE) return "Addictive";
         if (ms >= APP_HEAVY) return "Heavy";

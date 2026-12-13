@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-13
+
+### Added
+- Screen time per day or per week: a *Day* / *Week* switch on Home and in the detail
+  sheet. Heavy and Addictive tags use the average per day in the week view.
+- Calendar on Home: this week on phones, the month on tablets; tap for a month view
+  with previous/next and a shortcut to the calendar app.
+- About sheet with the credit "Aplikasi ini dibuat oleh Mardiansyah Gunting".
+
+### Changed
+- Every menu (long-press on an app, settings, screen time, essential apps, about) is
+  now one bottom sheet with a grab handle, title and full-width rows.
+
+### Fixed
+- Swiping sideways over a pinned app opened it. Any move past the touch slop now
+  cancels the tap, so only a real tap opens an app.
+- Default pins find Phone, Messages and Calculator on Google and AOSP devices too.
+
 ## [1.3.0] - 2026-12-13
 
 ### Added
@@ -50,6 +68,7 @@ project uses [Semantic Versioning](https://semver.org/).
 - Searchable A–Z app list opened by swiping up.
 - Swipe down for notifications; long-press menu to pin, inspect or uninstall apps.
 
+[1.4.0]: https://github.com/mardiansyah-gunting/android-launcher/releases/tag/v1.4.0
 [1.3.0]: https://github.com/mardiansyah-gunting/android-launcher/releases/tag/v1.3.0
 [1.2.0]: https://github.com/mardiansyah-gunting/android-launcher/releases/tag/v1.2.0
 [1.1.0]: https://github.com/mardiansyah-gunting/android-launcher/releases/tag/v1.1.0

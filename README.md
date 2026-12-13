@@ -1,14 +1,21 @@
 # Minimal Launcher
 
-A calm Android home screen for phones and tablets: the date, a large clock, how much
-you have used your phone today, and a few pinned apps on black. Swipe up and the
+A calm Android home screen for phones and tablets, made to help you use your phone
+less: the date, a large clock, a calendar, how much you have used your phone today or
+this week, and a few pinned apps on black. Swipe up and the
 keyboard is already open: type a few letters and press Enter to start an app.
 
 No ads, no tracking, no network access, no dependencies. About 30 KB.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="240" alt="Home screen with clock, screen time and pinned apps">
+  <img src="docs/screenshots/screen-time-week.png" width="240" alt="Screen time for the last seven days">
   <img src="docs/screenshots/drawer-search.png" width="240" alt="App list with the keyboard open">
+</p>
+<p align="center">
+  <img src="docs/screenshots/calendar.png" width="240" alt="Month calendar sheet">
+  <img src="docs/screenshots/settings.png" width="240" alt="Launcher settings sheet">
+  <img src="docs/screenshots/app-menu.png" width="240" alt="Long-press menu of an app">
 </p>
 <p align="center">
   <img src="docs/screenshots/tablet-landscape.png" width="496" alt="Tablet in landscape: clock and screen time left, apps right">
@@ -16,10 +23,13 @@ No ads, no tracking, no network access, no dependencies. About 30 KB.
 
 ## Features
 
-- **Home screen**: date, clock, today's screen time and up to 8 pinned apps.
-- **Screen time**: today's total, rated *Balanced* (under 2h), *Moderate* (2–4h) or
-  *High* (4h+), next to your 7-day average. The three most used apps are listed;
-  an app used 1h+ today is tagged **Heavy**, 2h+ **Addictive**. Tap for every app.
+- **Home screen**: date, clock, calendar, screen time and up to 8 pinned apps.
+- **Screen time, per day or per week**: switch between *Day* and *Week* on Home.
+  The total is rated *Balanced* (under 2h a day), *Moderate* (2–4h) or *High* (4h+).
+  The three most used apps are listed; an app used 1h+ a day is tagged **Heavy**,
+  2h+ **Addictive**, so habit-forming apps stand out. Tap for every app.
+- **Calendar**: this week on phones, the whole month on tablets. Tap it for a month
+  view you can page through, with a shortcut to your calendar app.
 - **App list**: swipe up for every app A–Z. The search field is focused and the
   keyboard opens at once; Enter starts the first match. Scrolling hides the keyboard.
 - **Icons**: the apps' own colours in a uniform circle, or flat white glyphs.
@@ -33,12 +43,16 @@ No ads, no tracking, no network access, no dependencies. About 30 KB.
 | Swipe up / tap *Swipe up for apps* | App list with the keyboard open |
 | Type + Enter | Start the first matching app |
 | Swipe down on Home | Notifications |
+| Swipe sideways | Nothing: only a tap opens an app |
+| Tap the calendar | Month view |
+| Tap *Day* / *Week* | Screen time for today or the last 7 days |
 | Tap the clock | Clock app |
 | Long-press the clock | Launcher settings |
-| Tap screen time | Today's use of every app |
+| Tap screen time | Use of every app in the chosen period |
 | Long-press an app | Add to / remove from Home, App info, Uninstall |
 
-**Launcher settings**: icon style, essential apps, screen time access, default home app.
+**Launcher settings**: icon style, screen time period, essential apps, screen time
+access, default home app, about. Menus open as one consistent bottom sheet.
 
 ## Set up a device
 
@@ -106,8 +120,9 @@ key as the installed copy, so keep the release key safe.
 `ScreenTime.java` reads the system's usage events since midnight, the same source as
 Digital Wellbeing. An app counts as in use from the moment one of its activities
 resumes until all of them have paused or the screen turns off. Only apps that appear
-in the app list are counted; the launcher itself is not. The 7-day average covers the
-previous seven days that have any use.
+in the app list are counted; the launcher itself is not. The week view adds up today
+and the six days before it; the average next to today's total covers the previous
+seven days that have any use.
 
 This needs the *Usage access* special permission, which the setup script grants and
 the Home screen asks for when it is missing. The data never leaves the device.
@@ -120,7 +135,10 @@ app/
   res/drawable/ic_launcher.xml        app icon (vector)
   src/com/local/minimal/
     MainActivity.java                 home screen, app list, gestures, settings
-    ScreenTime.java                   usage events -> per-app time today, 7-day average
+    ScreenTime.java                   usage events -> per-app time per day and week
+    CalendarView.java                 week row and month grid
+    Sheet.java                        the bottom sheet every menu uses
+    Ui.java                           shared colours, type and sizes
     IconRenderer.java                 coloured and black-and-white icons
     Essentials.java                   Brave, F-Droid, FUTO Keyboard: status and links
 build.sh                              build and sign without Gradle
@@ -151,4 +169,4 @@ sent. Pinned apps and settings live in the app's private storage.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Made by Mardiansyah Gunting.

@@ -1,7 +1,6 @@
 package com.local.minimal;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -14,7 +13,6 @@ import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
@@ -30,6 +28,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
@@ -41,12 +40,12 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.ScrollView;
 import android.widget.TextClock;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -77,10 +76,12 @@ public class MainActivity extends Activity {
     private static final String KEY_PINS = "pins_v2";
     private static final String KEY_COLOR_ICONS = "color_icons";
 
-    private static final int WHITE = Color.WHITE;
-    private static final int MUTED = 0xFF8E8E8E;
-    private static final int FAINT = 0xFF555555;
-    private static final int LINE = 0xFF1C1C1C;
+    private static final String KEY_WEEK_VIEW = "screen_time_week";
+    private static final String CREDIT = "Aplikasi ini dibuat oleh Mardiansyah Gunting";
+
+    private static final int WHITE = Ui.WHITE;
+    private static final int MUTED = Ui.MUTED;
+    private static final int FAINT = Ui.FAINT;
 
     static final class App {
         final String label;
@@ -105,6 +106,8 @@ public class MainActivity extends Activity {
     private LinearLayout home;
     private LinearLayout pinsView;
     private LinearLayout screenTimeView;
+    private CalendarView calendar;
+    private ScreenTime.Report lastReport;
     private LinearLayout drawer;
     private EditText search;
     private ListView list;
@@ -115,6 +118,13 @@ public class MainActivity extends Activity {
     private final BroadcastReceiver packageReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             loadApps();
+        }
+    };
+
+    /** Redraws the calendar when the day changes or the clock is set. */
+    private final BroadcastReceiver dateReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            calendar.show(Calendar.getInstance());
         }
     };
 
@@ -138,17 +148,24 @@ public class MainActivity extends Activity {
         f.addAction(Intent.ACTION_PACKAGE_CHANGED);
         f.addDataScheme("package");
         registerReceiver(packageReceiver, f);
+
+        IntentFilter dates = new IntentFilter(Intent.ACTION_DATE_CHANGED);
+        dates.addAction(Intent.ACTION_TIME_CHANGED);
+        dates.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        registerReceiver(dateReceiver, dates);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        calendar.show(Calendar.getInstance());
         refreshScreenTime();
     }
 
     @Override
     protected void onDestroy() {
         unregisterReceiver(packageReceiver);
+        unregisterReceiver(dateReceiver);
         background.shutdownNow();
         super.onDestroy();
     }
@@ -210,10 +227,18 @@ public class MainActivity extends Activity {
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
         info.addView(buildClock());
+
+        // Phones show this week in one row; tablets have room for the month.
+        calendar = new CalendarView(this, !tablet, tablet ? 40 : 38);
+        calendar.setOnClickListener(v -> showCalendar(Calendar.getInstance()));
+        LinearLayout.LayoutParams calp = matchWidth();
+        calp.topMargin = dp(tablet ? 40 : 28);
+        if (!wide) info.addView(calendar, calp);
+
         screenTimeView = new LinearLayout(this);
         screenTimeView.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams stp = matchWidth();
-        stp.topMargin = dp(tablet ? 48 : 36);
+        stp.topMargin = dp(tablet ? 40 : 28);
         info.addView(screenTimeView, stp);
 
         pinsView = new LinearLayout(this);
@@ -235,6 +260,9 @@ public class MainActivity extends Activity {
             right.setOrientation(LinearLayout.VERTICAL);
             right.setGravity(Gravity.CENTER_VERTICAL);
             right.setPadding(dp(48), 0, 0, 0);
+            LinearLayout.LayoutParams rcal = matchWidth();
+            rcal.bottomMargin = dp(40);
+            right.addView(calendar, rcal);
             right.addView(pinsView, matchWidth());
             home.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         } else {
@@ -358,13 +386,29 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Today's total with its level, then the three most used apps. Null: no access yet. */
+    private boolean weekView() {
+        return prefs.getBoolean(KEY_WEEK_VIEW, false);
+    }
+
+    private void setWeekView(boolean week) {
+        prefs.edit().putBoolean(KEY_WEEK_VIEW, week).apply();
+        renderScreenTime(lastReport);
+    }
+
+    /**
+     * Today's (or this week's) total with its level, then the three most used apps.
+     * Null: no usage access yet.
+     */
     private void renderScreenTime(ScreenTime.Report r) {
+        lastReport = r;
         screenTimeView.removeAllViews();
-        TextView label = text("Screen time", 11, 500, FAINT);
-        label.setAllCaps(true);
-        label.setLetterSpacing(0.18f);
-        screenTimeView.addView(label);
+        boolean week = weekView();
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(Ui.label(this, "Screen time"), Ui.weight(1f));
+        if (r != null) head.addView(periodToggle(week, this::setWeekView));
+        screenTimeView.addView(head, matchWidth());
 
         if (r == null) {
             TextView ask = text("Tap to turn on usage access", 15, 400, MUTED);
@@ -376,11 +420,8 @@ public class MainActivity extends Activity {
 
         LinearLayout total = new LinearLayout(this);
         total.setGravity(Gravity.BOTTOM);
-        total.addView(text(ScreenTime.duration(r.today), tablet ? 34 : 28, 300, WHITE));
-        String summary = ScreenTime.dayLevel(r.today);
-        String avg = ScreenTime.average(r);
-        if (!avg.isEmpty()) summary += "  ·  " + avg;
-        TextView level = text(summary, 13, 400, MUTED);
+        total.addView(text(ScreenTime.duration(week ? r.week : r.today), tablet ? 34 : 28, 300, WHITE));
+        TextView level = text(summary(r, week), 13, 400, MUTED);
         level.setPadding(dp(12), 0, 0, dp(5));
         total.addView(level);
         LinearLayout.LayoutParams tp = matchWidth();
@@ -388,13 +429,43 @@ public class MainActivity extends Activity {
         tp.bottomMargin = dp(6);
         screenTimeView.addView(total, tp);
 
-        int rows = Math.min(3, r.apps.size());
-        for (int i = 0; i < rows; i++) screenTimeView.addView(usageRow(r.apps.get(i), 14));
+        List<ScreenTime.AppUsage> apps = week ? r.weekApps : r.apps;
+        int rows = Math.min(3, apps.size());
+        for (int i = 0; i < rows; i++) screenTimeView.addView(usageRow(apps.get(i), 14, week));
         screenTimeView.setOnClickListener(v -> showScreenTimeDetails(r));
     }
 
-    /** App name, an "Addictive"/"Heavy" tag when it applies, and its time today. */
-    private View usageRow(ScreenTime.AppUsage u, int sp) {
+    /** Day: "Moderate · Avg 3h 10m". Week: "Avg 2h 05m/day · Moderate". */
+    private static String summary(ScreenTime.Report r, boolean week) {
+        if (week) {
+            long perDay = r.week / ScreenTime.WEEK_DAYS;
+            return "Avg " + ScreenTime.duration(perDay) + "/day  ·  " + ScreenTime.dayLevel(perDay);
+        }
+        String s = ScreenTime.dayLevel(r.today);
+        String avg = ScreenTime.average(r);
+        return avg.isEmpty() ? s : s + "  ·  " + avg;
+    }
+
+    /** "DAY  WEEK": the chosen period is white, the other faint. */
+    private View periodToggle(boolean week, java.util.function.Consumer<Boolean> onChange) {
+        LinearLayout box = new LinearLayout(this);
+        String[] names = {"Day", "Week"};
+        for (int i = 0; i < 2; i++) {
+            boolean isWeek = i == 1;
+            TextView t = Ui.label(this, names[i]);
+            t.setTextColor(isWeek == week ? WHITE : FAINT);
+            t.setPadding(dp(10), dp(8), dp(i == 1 ? 0 : 10), dp(8));
+            t.setOnClickListener(v -> onChange.accept(isWeek));
+            box.addView(t);
+        }
+        return box;
+    }
+
+    /**
+     * App name, a "Heavy"/"Addictive" tag when its use per day passes the limit, and its
+     * time for the period.
+     */
+    private View usageRow(ScreenTime.AppUsage u, int sp, boolean week) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(4), 0, dp(4));
@@ -402,7 +473,7 @@ public class MainActivity extends Activity {
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        String tag = ScreenTime.appLevel(u.millis);
+        String tag = ScreenTime.appLevel(week ? u.millis / ScreenTime.WEEK_DAYS : u.millis);
         if (!tag.isEmpty()) {
             TextView t = text(tag, 10, 600, Color.BLACK);
             t.setAllCaps(true);
@@ -419,92 +490,125 @@ public class MainActivity extends Activity {
     }
 
     private void showScreenTimeDetails(ScreenTime.Report r) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(24), dp(8), dp(24), dp(8));
-        box.addView(text("Today  " + ScreenTime.duration(r.today) + "  ·  "
-            + ScreenTime.dayLevel(r.today), 16, 400, WHITE));
-        if (r.weekAverage > 0) {
-            box.addView(text("7-day average  " + ScreenTime.duration(r.weekAverage), 14, 400, MUTED));
-        }
-        TextView legend = text("Heavy: 1h+ a day   Addictive: 2h+ a day", 12, 400, FAINT);
-        legend.setPadding(0, dp(6), 0, dp(10));
-        box.addView(legend);
-        int rows = Math.min(15, r.apps.size());
-        for (int i = 0; i < rows; i++) box.addView(usageRow(r.apps.get(i), 15));
-        if (rows == 0) box.addView(text("No app use yet today.", 15, 400, MUTED));
+        boolean week = weekView();
+        Sheet sheet = new Sheet(this, week ? "Screen time · last 7 days" : "Screen time · today");
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(box);
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Screen time")
-            .setView(scroll)
-            .setPositiveButton("Close", null)
-            .setNeutralButton("Usage access", (d, w) -> startActivity(ScreenTime.accessSettings()))
-            .show();
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(text(ScreenTime.duration(week ? r.week : r.today), 30, 300, WHITE));
+        texts.addView(text(summary(r, week), 13, 400, MUTED));
+        head.addView(texts, Ui.weight(1f));
+        head.addView(periodToggle(week, w -> {
+            sheet.dismiss();
+            setWeekView(w);
+            showScreenTimeDetails(r);
+        }));
+        head.setPadding(0, 0, 0, dp(10));
+        sheet.view(head);
+
+        List<ScreenTime.AppUsage> apps = week ? r.weekApps : r.apps;
+        int rows = Math.min(15, apps.size());
+        for (int i = 0; i < rows; i++) sheet.view(usageRow(apps.get(i), 15, week));
+        if (rows == 0) sheet.view(text("No app use yet.", 15, 400, MUTED));
+        sheet.note(week
+            ? "Tags use the average per day: Heavy 1h+, Addictive 2h+."
+            : "Heavy: 1h+ today. Addictive: 2h+ today.");
+        sheet.item("Usage access", null, null, () -> startActivity(ScreenTime.accessSettings()));
+        sheet.show();
+    }
+
+    private void showCalendar(Calendar month) {
+        Sheet sheet = new Sheet(this, null);
+        CalendarView full = new CalendarView(this, false, 44);
+        full.show(month);
+        sheet.view(full);
+
+        LinearLayout nav = new LinearLayout(this);
+        nav.setPadding(0, dp(8), 0, 0);
+        TextView prev = Ui.label(this, "‹ Previous");
+        TextView next = Ui.label(this, "Next ›");
+        next.setGravity(Gravity.END);
+        prev.setTextColor(MUTED);
+        next.setTextColor(MUTED);
+        prev.setPadding(0, dp(12), 0, dp(12));
+        next.setPadding(0, dp(12), 0, dp(12));
+        prev.setOnClickListener(v -> { sheet.dismiss(); showCalendar(shift(month, -1)); });
+        next.setOnClickListener(v -> { sheet.dismiss(); showCalendar(shift(month, 1)); });
+        nav.addView(prev, Ui.weight(1f));
+        nav.addView(next, Ui.weight(1f));
+        sheet.view(nav);
+        sheet.item("Open calendar app", null, null, this::openCalendarApp);
+        sheet.show();
+    }
+
+    private static Calendar shift(Calendar month, int by) {
+        Calendar c = (Calendar) month.clone();
+        c.add(Calendar.MONTH, by);
+        return c;
+    }
+
+    private void openCalendarApp() {
+        Uri today = Uri.parse("content://com.android.calendar/time/" + System.currentTimeMillis());
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, today));
+        } catch (android.content.ActivityNotFoundException e) {
+            Toast.makeText(this, "No calendar app installed", Toast.LENGTH_SHORT).show();
+        }
     }
 
     // ---------------------------------------------------------------- Settings
 
     /** Long-press on the clock. */
     private void showSettings() {
-        String[] items = {
-            "Icon style: " + (colorIcons() ? "Color" : "Monochrome"),
-            "Essential apps",
-            "Screen time access",
-            "Default home app",
-        };
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Launcher settings")
-            .setItems(items, (d, which) -> {
-                if (which == 0) {
+        new Sheet(this, "Launcher settings")
+            .item("Icon style", "Tap to switch",
+                colorIcons() ? "Color" : "Monochrome", () -> {
                     prefs.edit().putBoolean(KEY_COLOR_ICONS, !colorIcons()).apply();
                     iconCache.clear();
                     renderPins();
                     adapter.notifyDataSetChanged();
-                } else if (which == 1) {
-                    showEssentials();
-                } else if (which == 2) {
-                    startActivity(ScreenTime.accessSettings());
-                } else {
-                    startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
-                }
-            })
+                })
+            .item("Screen time period", null, weekView() ? "Week" : "Day",
+                () -> setWeekView(!weekView()))
+            .item("Essential apps", "Brave, F-Droid, FUTO Keyboard", null, this::showEssentials)
+            .item("Screen time access", null, null, () -> startActivity(ScreenTime.accessSettings()))
+            .item("Default home app", null, null, () -> startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)))
+            .item("About", null, null, this::showAbout)
+            .note(CREDIT)
             .show();
+    }
+
+    private void showAbout() {
+        String version;
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            version = "";
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(text("Minimal Launcher", 22, 300, WHITE));
+        box.addView(text("Version " + version, 13, 400, MUTED));
+        TextView credit = text(CREDIT, 16, 400, Ui.SOFT);
+        credit.setPadding(0, dp(18), 0, dp(4));
+        box.addView(credit);
+        box.addView(text("Open source under the MIT License. No ads, no tracking.", 13, 400, MUTED));
+        box.setPadding(0, 0, 0, dp(8));
+        new Sheet(this, "About").view(box).show();
     }
 
     /** Brave, F-Droid and FUTO Keyboard: installed ones open, missing ones go to their download page. */
     private void showEssentials() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(24), dp(4), dp(24), dp(4));
-        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Essential apps")
-            .setView(box)
-            .setPositiveButton("Close", null)
-            .create();
+        Sheet sheet = new Sheet(this, "Essential apps");
         for (Essentials.Item item : Essentials.ITEMS) {
             boolean have = Essentials.installed(this, item);
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(10), 0, dp(10));
-            LinearLayout texts = new LinearLayout(this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            texts.addView(text(item.name, 17, 400, WHITE));
-            texts.addView(text(item.description, 13, 400, MUTED));
-            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            TextView action = text(have ? "Open" : "Get", 13, 600, have ? MUTED : Color.BLACK);
-            action.setAllCaps(true);
-            action.setPadding(dp(12), dp(6), dp(12), dp(6));
-            if (!have) action.setBackgroundColor(WHITE);
-            row.addView(action);
-            row.setOnClickListener(v -> {
-                dialog.dismiss();
-                Essentials.open(this, item);
-            });
-            box.addView(row);
+            sheet.item(item.name, item.description, have ? "OPEN" : "GET",
+                () -> Essentials.open(this, item));
         }
-        dialog.show();
+        sheet.note("Android lets apps install other apps only with your confirmation.");
+        sheet.show();
     }
 
     // ---------------------------------------------------------------- Gestures
@@ -521,11 +625,44 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Watch every touch, so a swipe that starts on a pinned app still counts. */
+    private float downX, downY;
+    private boolean swiping;
+
+    /**
+     * Watch every touch, so a swipe that starts on a pinned app still counts as a swipe.
+     * Once the finger has moved past the touch slop the gesture is a swipe, not a tap:
+     * the views underneath get ACTION_CANCEL, so no app opens and no long-press fires.
+     * On Home any direction counts; in the app list only sideways moves do, because the
+     * list needs vertical moves to scroll and cancels its own taps when it does.
+     */
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        GestureDetector g = drawer.getVisibility() == View.VISIBLE ? drawerGestures : homeGestures;
-        g.onTouchEvent(ev);
+        boolean inList = drawer.getVisibility() == View.VISIBLE;
+        (inList ? drawerGestures : homeGestures).onTouchEvent(ev);
+
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = ev.getX();
+                downY = ev.getY();
+                swiping = false;
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (!swiping) {
+                    float dx = Math.abs(ev.getX() - downX), dy = Math.abs(ev.getY() - downY);
+                    int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+                    swiping = inList ? dx > slop && dx > dy : dx > slop || dy > slop;
+                    if (swiping) {
+                        MotionEvent cancel = MotionEvent.obtain(ev);
+                        cancel.setAction(MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(cancel);
+                        cancel.recycle();
+                    }
+                }
+                break;
+            default:
+                break;
+        }
+        if (swiping) return true;
         return super.dispatchTouchEvent(ev);
     }
 
@@ -724,25 +861,13 @@ public class MainActivity extends Activity {
 
     private void showAppMenu(App app) {
         boolean pinned = pinIds().contains(app.component.flattenToString());
-        String[] items = {
-            pinned ? "Remove from Home" : "Add to Home",
-            "App info",
-            "Uninstall",
-        };
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle(app.label)
-            .setItems(items, (d, which) -> {
-                String pkg = app.component.getPackageName();
-                if (which == 0) {
-                    togglePin(app);
-                } else if (which == 1) {
-                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", pkg, null)));
-                } else {
-                    startActivity(new Intent(Intent.ACTION_DELETE,
-                        Uri.fromParts("package", pkg, null)));
-                }
-            })
+        String pkg = app.component.getPackageName();
+        new Sheet(this, app.label)
+            .item(pinned ? "Remove from Home" : "Add to Home", () -> togglePin(app))
+            .item("App info", () -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", pkg, null))))
+            .item("Uninstall", () -> startActivity(new Intent(Intent.ACTION_DELETE,
+                Uri.fromParts("package", pkg, null))))
             .show();
     }
 
@@ -786,29 +911,16 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- Helpers
 
     private TextView text(String s, int sp, int weight, int color) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        styleText(t, sp, weight, color);
-        return t;
+        return Ui.text(this, s, sp, weight, color);
     }
 
     private void styleText(TextView t, int sp, int weight, int color) {
-        t.setTextColor(color);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTypeface(font(weight));
-    }
-
-    /** System sans-serif at the given weight (100-900); named families before Android 9. */
-    private static Typeface font(int weight) {
-        if (Build.VERSION.SDK_INT >= 28) return Typeface.create(Typeface.SANS_SERIF, weight, false);
-        if (weight <= 300) return Typeface.create("sans-serif-light", Typeface.NORMAL);
-        if (weight >= 500) return Typeface.create("sans-serif-medium", Typeface.NORMAL);
-        return Typeface.SANS_SERIF;
+        Ui.style(t, sp, weight, color);
     }
 
     private View line() {
         View v = new View(this);
-        v.setBackgroundColor(LINE);
+        v.setBackgroundColor(Ui.LINE);
         return v;
     }
 
@@ -818,6 +930,6 @@ public class MainActivity extends Activity {
     }
 
     private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+        return Ui.dp(this, v);
     }
 }
