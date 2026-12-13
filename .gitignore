@@ -1,0 +1,18 @@
+# Build output
+/build/
+/dist/
+*.apk
+*.idsig
+*.dex
+*.class
+
+# Signing secrets: never commit
+*.keystore
+*.jks
+keystore.properties
+
+# Editors and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
